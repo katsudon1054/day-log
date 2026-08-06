@@ -140,6 +140,7 @@ function useSpeechInput(onResult) {
   const [supported] = useState(
     () => typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition)
   );
+  const [denied, setDenied] = useState(false);
   const recRef = useRef(null);
 
   const start = useCallback(() => {
@@ -154,7 +155,12 @@ function useSpeechInput(onResult) {
       onResult(text);
     };
     rec.onend = () => setListening(false);
-    rec.onerror = () => setListening(false);
+    rec.onerror = (e) => {
+      setListening(false);
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        setDenied(true);
+      }
+    };
     recRef.current = rec;
     setListening(true);
     rec.start();
@@ -165,24 +171,39 @@ function useSpeechInput(onResult) {
     setListening(false);
   }, []);
 
-  return { supported, listening, start, stop };
+  return { supported, listening, start, stop, denied };
 }
 
 function MicButton({ onResult, size = 40 }) {
-  const { supported, listening, start, stop } = useSpeechInput(onResult);
+  const { supported, listening, start, stop, denied } = useSpeechInput(onResult);
   if (!supported) return null;
+
+  const showDeniedHelp = () => {
+    window.alert(
+      "マイクの使用がブロックされています。ブラウザ側の設定で許可し直す必要があります。\n\n" +
+      "【Chrome（スマホ/PC共通）】\n" +
+      "1. アドレスバー左の鍵マーク（または「i」マーク）をタップ\n" +
+      "2. 「サイトの設定」→「マイク」を「許可」に変更\n" +
+      "3. このページを再読み込み\n\n" +
+      "【Safari（iPhone）】\n" +
+      "1. 設定アプリ →「Safari」→「Webサイトの設定」\n" +
+      "2. このサイトのマイクを「許可」に変更\n" +
+      "3. このページを再読み込み"
+    );
+  };
+
   return (
     <button
       type="button"
-      onClick={listening ? stop : start}
-      title={listening ? "録音を止める" : "音声で入力"}
+      onClick={denied ? showDeniedHelp : (listening ? stop : start)}
+      title={denied ? "マイクがブロックされています。タップで解除方法を表示" : (listening ? "録音を止める" : "音声で入力")}
       style={{
         width: size,
         height: size,
         minWidth: size,
         borderRadius: "50%",
         border: "none",
-        background: listening ? "#A3402E" : "#3B6E63",
+        background: denied ? C.danger : (listening ? "#A3402E" : "#3B6E63"),
         color: "#fff",
         fontSize: size * 0.45,
         display: "flex",
@@ -193,7 +214,7 @@ function MicButton({ onResult, size = 40 }) {
         animation: listening ? "pulse 1.2s infinite" : "none",
       }}
     >
-      {listening ? "●" : "🎤"}
+      {denied ? "🚫" : (listening ? "●" : "🎤")}
     </button>
   );
 }
