@@ -140,11 +140,12 @@ function useSpeechInput(onResult) {
   const [supported] = useState(
     () => typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition)
   );
-  const [denied, setDenied] = useState(false);
+  const [lastError, setLastError] = useState(null);
   const recRef = useRef(null);
 
   const start = useCallback(() => {
     if (!supported) return;
+    setLastError(null);
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     const rec = new SR();
     rec.lang = "ja-JP";
@@ -157,13 +158,16 @@ function useSpeechInput(onResult) {
     rec.onend = () => setListening(false);
     rec.onerror = (e) => {
       setListening(false);
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        setDenied(true);
-      }
+      setLastError(e.error || "unknown");
     };
     recRef.current = rec;
-    setListening(true);
-    rec.start();
+    try {
+      setListening(true);
+      rec.start();
+    } catch (err) {
+      setListening(false);
+      setLastError("start-exception: " + (err && err.message ? err.message : String(err)));
+    }
   }, [supported, onResult]);
 
   const stop = useCallback(() => {
@@ -171,51 +175,53 @@ function useSpeechInput(onResult) {
     setListening(false);
   }, []);
 
-  return { supported, listening, start, stop, denied };
+  return { supported, listening, start, stop, lastError };
 }
 
 function MicButton({ onResult, size = 40 }) {
-  const { supported, listening, start, stop, denied } = useSpeechInput(onResult);
+  const { supported, listening, start, stop, lastError } = useSpeechInput(onResult);
   if (!supported) return null;
 
-  const showDeniedHelp = () => {
-    window.alert(
-      "マイクの使用がブロックされています。ブラウザ側の設定で許可し直す必要があります。\n\n" +
-      "【Chrome（スマホ/PC共通）】\n" +
-      "1. アドレスバー左の鍵マーク（または「i」マーク）をタップ\n" +
-      "2. 「サイトの設定」→「マイク」を「許可」に変更\n" +
-      "3. このページを再読み込み\n\n" +
-      "【Safari（iPhone）】\n" +
-      "1. 設定アプリ →「Safari」→「Webサイトの設定」\n" +
-      "2. このサイトのマイクを「許可」に変更\n" +
-      "3. このページを再読み込み"
-    );
-  };
-
   return (
-    <button
-      type="button"
-      onClick={denied ? showDeniedHelp : (listening ? stop : start)}
-      title={denied ? "マイクがブロックされています。タップで解除方法を表示" : (listening ? "録音を止める" : "音声で入力")}
-      style={{
-        width: size,
-        height: size,
-        minWidth: size,
-        borderRadius: "50%",
-        border: "none",
-        background: denied ? C.danger : (listening ? "#A3402E" : "#3B6E63"),
-        color: "#fff",
-        fontSize: size * 0.45,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        cursor: "pointer",
-        flexShrink: 0,
-        animation: listening ? "pulse 1.2s infinite" : "none",
-      }}
-    >
-      {denied ? "🚫" : (listening ? "●" : "🎤")}
-    </button>
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
+      <button
+        type="button"
+        onClick={listening ? stop : start}
+        title={listening ? "録音を止める" : "音声で入力（毎回タップで再試行します）"}
+        style={{
+          width: size,
+          height: size,
+          minWidth: size,
+          borderRadius: "50%",
+          border: "none",
+          background: lastError ? C.danger : (listening ? "#A3402E" : "#3B6E63"),
+          color: "#fff",
+          fontSize: size * 0.45,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          cursor: "pointer",
+          flexShrink: 0,
+          animation: listening ? "pulse 1.2s infinite" : "none",
+        }}
+      >
+        {listening ? "●" : "🎤"}
+      </button>
+      {lastError && (
+        <div
+          style={{
+            fontFamily: "JetBrains Mono, monospace",
+            fontSize: 9,
+            color: C.danger,
+            maxWidth: size * 3,
+            textAlign: "center",
+            lineHeight: 1.3,
+          }}
+        >
+          エラー: {lastError}
+        </div>
+      )}
+    </div>
   );
 }
 
