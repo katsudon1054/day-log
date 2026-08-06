@@ -134,6 +134,62 @@ function stripFence(text) {
   return text.replace(/```json/g, "").replace(/```/g, "").trim();
 }
 
+// ---------- 記録項目の固定リスト ----------
+// creative-studio/ops/calendar-notation-rules.md に準拠（CD・秘書運用と表記を揃える）
+const SHUBETSU_OPTIONS = ["タスク", "MTG", "確認", "連絡", "管理", "メモ"];
+
+const CLIENT_OPTIONS = [
+  "Kimini英会話", "学研WILL学園", "学研の家庭教師", "創造学園", "CAIスクール", "えるフル",
+  "クランテテ", "クロッカ", "みらいゲート", "G-Pathエージェント", "出発式", "CRチーム",
+  "社内", "未定", "その他",
+];
+const INHOUSE_CLIENTS = new Set(["学研WILL学園", "学研の家庭教師"]);
+const EXTERNAL_CLIENTS = new Set([
+  "Kimini英会話", "創造学園", "CAIスクール", "えるフル", "クランテテ", "クロッカ",
+  "みらいゲート", "G-Pathエージェント", "出発式",
+]);
+function clientBadge(client) {
+  if (INHOUSE_CLIENTS.has(client)) return "インハウス";
+  if (EXTERNAL_CLIENTS.has(client)) return "外部クライアント";
+  return null; // CRチーム・社内・未定・その他はバッジなし
+}
+
+const GENRE_OPTIONS = [
+  "LP制作", "CR動画", "動画", "CR静止画", "Meta広告CR制作", "CR制作", "バナー",
+  "サイト改修", "LINE", "広告", "レポート", "分析", "SEO", "SNS", "資料", "ロゴ",
+  "計測", "契約", "戦略設計",
+];
+// 略語だけだと分かりにくい項目に、選択肢表示だけ補足を添える（保存される値は略語のまま）
+const GENRE_LABELS = {
+  "LP制作": "LP制作（ランディングページ制作）",
+  "CR動画": "CR動画（広告用の動画クリエイティブ）",
+  "CR静止画": "CR静止画（広告用の静止画クリエイティブ）",
+  "CR制作": "CR制作（クリエイティブ制作）",
+};
+
+const KOUMOKU_OPTIONS = [
+  "構成", "WF", "デザイン", "制作", "修正", "初稿確認", "最終確認", "内容確認",
+  "FB確認", "FB反映", "FB返信", "設定", "更新", "分析", "調査", "整理",
+  "入稿", "納品", "納品連絡", "共有", "文言整理", "素材探し", "バッファ",
+  "カット", "テロップ", "BGM", "SE", "AI生成", "画像生成", "書出し",
+  "スケジュール設計", "その他",
+];
+const KOUMOKU_LABELS = {
+  "WF": "WF（ワイヤーフレーム）",
+  "SE": "SE（効果音）",
+  "FB確認": "FB確認（フィードバック確認）",
+  "FB反映": "FB反映（フィードバック反映）",
+  "FB返信": "FB返信（フィードバック返信）",
+};
+
+// 新形式（種別/クライアント/成果物/工程のフラットなフィールド）と
+// 旧形式 entry.task（自由記述の文字列。既存の保存データ用）の両方に対応する
+function entryDisplayText(entry) {
+  if (entry.task) return entry.task;
+  const label = [entry.shubetsu, entry.client, entry.genre, entry.koumoku].filter(Boolean).join("-");
+  return entry.memo ? `${label}　${entry.memo}` : label;
+}
+
 // ---------- speech-to-text hook ----------
 function useSpeechInput(onResult) {
   const [listening, setListening] = useState(false);
@@ -295,31 +351,74 @@ function TabBar({ active, onChange }) {
 }
 
 // ---------- LOG TAB ----------
+function emptyRow() {
+  return {
+    rowId: Date.now() + Math.random(),
+    shubetsu: "タスク",
+    client: "",
+    genre: "",
+    koumoku: "",
+    memo: "",
+    hours: 0,
+    mins: 0,
+  };
+}
+
+function isRowValid(r) {
+  return r.shubetsu && r.client && r.genre && r.koumoku && r.hours * 60 + r.mins > 0;
+}
+
 function LogTab({ entries, onAdd, onDelete, adding, dateKey, isToday }) {
-  const [task, setTask] = useState("");
-  const [hours, setHours] = useState(0);
-  const [mins, setMins] = useState(10);
+  const [rows, setRows] = useState([emptyRow()]);
 
   const total = entries.reduce((s, e) => s + e.minutes, 0);
-  const minutes = hours * 60 + mins;
+
+  const updateRow = (rowId, patch) => {
+    setRows((prev) => prev.map((r) => (r.rowId === rowId ? { ...r, ...patch } : r)));
+  };
+  const addRow = () => setRows((prev) => [...prev, emptyRow()]);
+  const removeRow = (rowId) => setRows((prev) => (prev.length > 1 ? prev.filter((r) => r.rowId !== rowId) : prev));
+
+  const validRows = rows.filter(isRowValid);
 
   const submit = () => {
-    if (!task.trim() || minutes <= 0) return;
-    onAdd({ id: Date.now(), time: nowTime(), task: task.trim(), minutes });
-    setTask("");
-    setHours(0);
-    setMins(10);
+    if (validRows.length === 0) return;
+    const now = nowTime();
+    const newEntries = validRows.map((r) => ({
+      id: Date.now() + Math.random(),
+      time: now,
+      shubetsu: r.shubetsu,
+      client: r.client,
+      genre: r.genre,
+      koumoku: r.koumoku,
+      memo: r.memo.trim(),
+      minutes: r.hours * 60 + r.mins,
+    }));
+    onAdd(newEntries);
+    setRows([emptyRow()]);
   };
 
-  const selectStyle = {
+  const fieldSelectStyle = {
+    width: "100%",
+    padding: "8px 6px",
+    borderRadius: 10,
+    border: `1px solid ${C.line}`,
+    background: "#fff",
+    color: C.ink,
+    fontFamily: "Inter, sans-serif",
+    fontSize: 13.5,
+    outline: "none",
+  };
+
+  const timeSelectStyle = {
     flex: 1,
-    padding: "10px 8px",
-    borderRadius: 12,
+    padding: "8px 6px",
+    borderRadius: 10,
     border: `1px solid ${C.line}`,
     background: "#fff",
     color: C.ink,
     fontFamily: "JetBrains Mono, monospace",
-    fontSize: 15,
+    fontSize: 14,
     outline: "none",
   };
 
@@ -361,61 +460,183 @@ function LogTab({ entries, onAdd, onDelete, adding, dateKey, isToday }) {
           marginBottom: 22,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
-          <input
-            value={task}
-            onChange={(e) => setTask(e.target.value)}
-            placeholder="何してた？（例：LPのFV差し替え）"
-            style={{
-              flex: 1,
-              border: "none",
-              outline: "none",
-              fontFamily: "Inter, sans-serif",
-              fontSize: 15,
-              color: C.ink,
-              padding: "8px 4px",
-              borderBottom: `1px solid ${C.line}`,
-              background: "transparent",
-            }}
-          />
-          <MicButton
-            size={36}
-            onResult={(text) => setTask((prev) => (prev ? prev + " " + text : text))}
-          />
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
-          <select value={hours} onChange={(e) => setHours(Number(e.target.value))} style={selectStyle}>
-            {Array.from({ length: 9 }, (_, i) => i).map((h) => (
-              <option key={h} value={h}>
-                {h}時間
-              </option>
-            ))}
-          </select>
-          <select value={mins} onChange={(e) => setMins(Number(e.target.value))} style={selectStyle}>
-            {[0, 10, 20, 30, 40, 50].map((m) => (
-              <option key={m} value={m}>
-                {m}分
-              </option>
-            ))}
-          </select>
-        </div>
+        {rows.map((row, i) => {
+          const badge = clientBadge(row.client);
+          return (
+            <div
+              key={row.rowId}
+              style={{
+                marginBottom: 14,
+                paddingBottom: i < rows.length - 1 ? 14 : 0,
+                borderBottom: i < rows.length - 1 ? `1px dashed ${C.line}` : "none",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                {rows.length > 1 && (
+                  <button
+                    onClick={() => removeRow(row.rowId)}
+                    style={{
+                      border: "none",
+                      background: "none",
+                      color: C.inkSoft,
+                      fontSize: 16,
+                      cursor: "pointer",
+                      lineHeight: 1,
+                      padding: 2,
+                    }}
+                    aria-label="この項目を削除"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 4 }}>
+                <select
+                  value={row.shubetsu}
+                  onChange={(e) => updateRow(row.rowId, { shubetsu: e.target.value })}
+                  style={fieldSelectStyle}
+                >
+                  {SHUBETSU_OPTIONS.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+                <div>
+                  <select
+                    value={row.client}
+                    onChange={(e) => updateRow(row.rowId, { client: e.target.value })}
+                    style={fieldSelectStyle}
+                  >
+                    <option value="">クライアント名</option>
+                    {CLIENT_OPTIONS.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                  {badge && (
+                    <div style={{ fontFamily: "Inter, sans-serif", fontSize: 10.5, color: C.inkSoft, marginTop: 3 }}>
+                      {badge}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
+                <select
+                  value={row.genre}
+                  onChange={(e) => updateRow(row.rowId, { genre: e.target.value })}
+                  style={fieldSelectStyle}
+                >
+                  <option value="">成果物ジャンル</option>
+                  {GENRE_OPTIONS.map((v) => (
+                    <option key={v} value={v}>
+                      {GENRE_LABELS[v] || v}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={row.koumoku}
+                  onChange={(e) => updateRow(row.rowId, { koumoku: e.target.value })}
+                  style={fieldSelectStyle}
+                >
+                  <option value="">工程</option>
+                  {KOUMOKU_OPTIONS.map((v) => (
+                    <option key={v} value={v}>
+                      {KOUMOKU_LABELS[v] || v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+                <input
+                  value={row.memo}
+                  onChange={(e) => updateRow(row.rowId, { memo: e.target.value })}
+                  placeholder="メモ（任意・例：LPのFV差し替え）"
+                  style={{
+                    flex: 1,
+                    border: "none",
+                    outline: "none",
+                    fontFamily: "Inter, sans-serif",
+                    fontSize: 15,
+                    color: C.ink,
+                    padding: "8px 4px",
+                    borderBottom: `1px solid ${C.line}`,
+                    background: "transparent",
+                  }}
+                />
+                <MicButton
+                  size={36}
+                  onResult={(text) => updateRow(row.rowId, { memo: row.memo ? row.memo + " " + text : text })}
+                />
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <select
+                  value={row.hours}
+                  onChange={(e) => updateRow(row.rowId, { hours: Number(e.target.value) })}
+                  style={timeSelectStyle}
+                >
+                  {Array.from({ length: 9 }, (_, h) => h).map((h) => (
+                    <option key={h} value={h}>
+                      {h}時間
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={row.mins}
+                  onChange={(e) => updateRow(row.rowId, { mins: Number(e.target.value) })}
+                  style={timeSelectStyle}
+                >
+                  {[0, 10, 20, 30, 40, 50].map((m) => (
+                    <option key={m} value={m}>
+                      {m}分
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          );
+        })}
+
+        <button
+          onClick={addRow}
+          style={{
+            border: `1px dashed ${C.line}`,
+            background: "none",
+            color: C.accent,
+            borderRadius: 10,
+            padding: "6px 12px",
+            fontFamily: "Inter, sans-serif",
+            fontSize: 12.5,
+            fontWeight: 600,
+            cursor: "pointer",
+            marginBottom: 14,
+          }}
+        >
+          ＋ 項目を追加
+        </button>
+
         <button
           onClick={submit}
-          disabled={adding || !task.trim() || minutes <= 0}
+          disabled={adding || validRows.length === 0}
           style={{
             width: "100%",
             padding: "13px 0",
             borderRadius: 14,
             border: "none",
-            background: !task.trim() || minutes <= 0 ? C.line : C.accent,
+            background: validRows.length === 0 ? C.line : C.accent,
             color: "#fff",
             fontFamily: "Inter, sans-serif",
             fontWeight: 600,
             fontSize: 15,
-            cursor: !task.trim() || minutes <= 0 ? "default" : "pointer",
+            cursor: validRows.length === 0 ? "default" : "pointer",
           }}
         >
-          {adding ? "記録中…" : "記録する"}
+          {adding ? "記録中…" : `記録する${validRows.length > 1 ? `（${validRows.length}件）` : ""}`}
         </button>
       </div>
 
@@ -462,7 +683,7 @@ function LogTab({ entries, onAdd, onDelete, adding, dateKey, isToday }) {
                   {e.time}
                 </div>
                 <div style={{ fontFamily: "Inter, sans-serif", fontSize: 14.5, color: C.ink, marginTop: 1 }}>
-                  {e.task}
+                  {entryDisplayText(e)}
                 </div>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -569,7 +790,7 @@ function SummaryTab({ entries, saved, onSave, saving, generating, onGenerate, ai
                 padding: "4px 0",
               }}
             >
-              <span>{e.task}</span>
+              <span>{entryDisplayText(e)}</span>
               <span style={{ fontFamily: "JetBrains Mono, monospace", color: C.inkSoft }}>
                 {minutesToLabel(e.minutes)}
               </span>
@@ -754,10 +975,18 @@ function WeeklyTab({ records, loading, onGenerate, generating, result }) {
 
 // ---------- EXPORT TAB ----------
 function buildTaskRows(dayEntries) {
-  const rows = [["日付", "曜日", "時刻", "作業内容", "時間"]];
+  const rows = [["日付", "曜日", "時刻", "種別", "クライアント", "成果物", "工程", "メモ", "時間"]];
   dayEntries.forEach(({ date, entries }) => {
     entries.forEach((e) => {
-      rows.push([dateOnly(date), weekdayOnly(date), e.time || "", e.task, minutesToLabel(e.minutes)]);
+      if (e.task) {
+        rows.push([dateOnly(date), weekdayOnly(date), e.time || "", "", "", "", "", e.task, minutesToLabel(e.minutes)]);
+      } else {
+        rows.push([
+          dateOnly(date), weekdayOnly(date), e.time || "",
+          e.shubetsu || "", e.client || "", e.genre || "", e.koumoku || "", e.memo || "",
+          minutesToLabel(e.minutes),
+        ]);
+      }
     });
   });
   return rows;
@@ -817,7 +1046,7 @@ function ExportTab() {
         データ書き出し
       </div>
       <div style={{ fontFamily: "Inter, sans-serif", fontSize: 12, color: C.inkSoft, marginBottom: 14 }}>
-        日付・時刻・作業内容・時間を1行1作業の表にします。コピーしてスプレッドシートに貼り付けられます（タブ区切り）。
+        日付・時刻・種別・クライアント・成果物・工程・メモ・時間を1行1作業の表にします。コピーしてスプレッドシートに貼り付けられます（タブ区切り）。
       </div>
 
       <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
@@ -1007,9 +1236,10 @@ function DayLogApp() {
   }, [selectedDate]);
 
   const handleAdd = useCallback(
-    async (entry) => {
+    async (newEntries) => {
       setAdding(true);
-      const next = [...entries, entry];
+      const list = Array.isArray(newEntries) ? newEntries : [newEntries];
+      const next = [...entries, ...list];
       setEntries(next);
       await setJSON(`breaklog:${key}`, next);
       setAdding(false);
@@ -1030,8 +1260,8 @@ function DayLogApp() {
     async ({ kizuki, kadai, shippai }) => {
       setGenerating(true);
       try {
-        const prompt = `以下は今日の休憩ごとの作業ログです（タスク名と分数）。
-${JSON.stringify(entries.map((e) => ({ task: e.task, minutes: e.minutes })))}
+        const prompt = `以下は今日の休憩ごとの作業ログです（種別-クライアント-成果物-工程／メモ／分数）。
+${JSON.stringify(entries.map((e) => ({ label: entryDisplayText(e), minutes: e.minutes })))}
 
 本人が書いた今日のメモ:
 気づき: ${kizuki || "（なし）"}
@@ -1060,7 +1290,7 @@ ${JSON.stringify(entries.map((e) => ({ task: e.task, minutes: e.minutes })))}
       const totalMinutes = entries.reduce((s, e) => s + e.minutes, 0);
       const record = {
         date: key,
-        tasks: entries.map((e) => ({ task: e.task, minutes: e.minutes })),
+        tasks: entries.map((e) => ({ label: entryDisplayText(e), minutes: e.minutes })),
         totalMinutes,
         kizuki,
         kadai,
